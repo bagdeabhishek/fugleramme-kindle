@@ -187,6 +187,25 @@ def test_an_unchanged_page_revalidates_to_304(frame):
         assert status == 304 and body == b""
 
 
+def test_tv_kiosk_has_its_own_landscape_page(tmp_path, source):
+    store = SettingsStore(
+        tmp_path / SETTINGS, Settings(web_lock=False, web_aspect="4:3", web_portrait=True)
+    )
+    for base in _serve(tmp_path, source(count=40, seed=0), store=store):
+        assert _fetch(base + "/tv", follow=False)[1]["Location"] == "/tv/"
+        assert _fetch(base + "/tv/")[2] == _fetch(base + "/")[2]
+        regular = _fetch(base + "/collage.png")[2]
+        assert _size(regular)[0] < _size(regular)[1]
+        status, headers, body = _fetch(base + "/tv/collage.png")
+        assert status == 200
+        assert headers["Content-Type"] == "image/png"
+        image = Image.open(io.BytesIO(body))
+        assert image.size == (1920, 1080)
+        assert image.mode == "RGB"
+        assert _fetch(base + "/tv/state")[2] != _fetch(base + "/state")[2]
+        assert _fetch(base + "/collage.png")[2] == regular
+
+
 def test_the_kindle_gets_an_exact_grayscale_page_and_a_lightweight_version(frame):
     query = "?width=600&height=800"
     status, headers, body = _fetch(frame + "/kindle/frame.png" + query)
@@ -301,15 +320,17 @@ def test_the_kiosk_holds_its_last_page_when_the_detector_goes_away(tmp_path, det
     monkeypatch.setattr(api, "_TTL", 0)  # or the cached answer, not the hold, is what passes
     url, fake = detector(count=40, seed=0)
     for base in _serve(tmp_path, ApiSource(url)):
-        status, _headers, page = _fetch(base + "/collage.png")
-        assert status == 200
+        routes = ("/collage.png", "/tv/collage.png")
+        pages = {route: _fetch(base + route)[2] for route in routes}
+        assert _size(pages["/tv/collage.png"]) == (1920, 1080)
 
         fake.shutdown()
         fake.server_close()
         assert _fetch(base + "/species")[0] == 503  # the detector really is gone
 
-        status, _headers, held = _fetch(base + "/collage.png")
-        assert (status, held) == (200, page)
+        for route, page in pages.items():
+            status, _headers, held = _fetch(base + route)
+            assert (status, held) == (200, page)
 
 
 def test_an_emptied_field_clears_the_setting(frame, tmp_path):
@@ -378,6 +399,9 @@ def test_every_route_is_either_the_kiosk_or_behind_the_password(tmp_path, source
     assert known - server.GATED == {
         "/",
         "/index.html",
+        "/tv/",
+        "/tv/collage.png",
+        "/tv/state",
         "/admin.css",
         "/admin.js",
         "/collage.png",
@@ -406,7 +430,17 @@ def test_a_password_sends_a_browser_to_the_login_page(locked):
 
 def test_a_password_leaves_the_kiosk_open(locked):
     """The kiosk is the product: a password must not shut strangers out of the birds."""
-    for route in ("/", "/collage.png", "/state", "/paper.png", "/admin.css", "/health"):
+    for route in (
+        "/",
+        "/collage.png",
+        "/state",
+        "/tv/",
+        "/tv/collage.png",
+        "/tv/state",
+        "/paper.png",
+        "/admin.css",
+        "/health",
+    ):
         assert _fetch(locked + route)[0] == 200
     assert _fetch(locked + "/kindle/version?width=600&height=800")[0] == 200
 

@@ -1,7 +1,7 @@
 # Screens
 
 Fugleramme serves the collage over HTTP, so it can show on more than the e-ink
-panel. Five ways, easiest first.
+panel.
 
 ## In KOReader on Kobo or Kindle
 
@@ -22,6 +22,16 @@ resolution. KOReader remains responsible for frontlight and power controls.
 
 Open `http://<host>.local:8080/` on a phone, tablet or laptop on the same
 network. This will work on any Raspberry pi os and installation method.
+
+## On an Android TV or other widescreen display
+
+Open `http://<host>.local:8080/tv/` in a full-screen browser or a web screensaver.
+The TV page renders the same birds at 1920 × 1080 in landscape, independently of
+the normal kiosk and e-reader resolutions. It refreshes automatically and keeps
+the last picture during a temporary detector outage.
+
+Use the server address and port from your installation. The ordinary `/` page
+and `/display/` API keep their existing sizes and settings.
 
 ## On a jailbroken Kindle
 
