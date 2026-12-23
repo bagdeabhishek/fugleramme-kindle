@@ -23,7 +23,7 @@
 </head>
 <body>
 <div id="paper"></div>
-<img id="collage" src="/collage.png" alt="Birds seen recently" hidden>
+<img id="collage" src="collage.png" alt="Birds seen recently" hidden>
 <p id="waiting" hidden>Waiting for BirdNET-Go<br><a href="/admin">Configure it in the admin panel</a></p>
 <div id="over"></div>
 <noscript><p>Fugleramme needs JavaScript to run in a browser.</p></noscript>
@@ -70,12 +70,16 @@
   let token = null;
   async function tick() {
     try {
-      const state = await (await fetch("/state", {cache: "no-store"})).json();
+      const state = await (await fetch("state", {cache: "no-store"})).json();
       if (state.token !== token) {
-        token = state.token;
         const next = new Image();  // decode before swapping, so the frame never blanks
-        next.onload = () => swap(next);
-        next.src = "/collage.png?v=" + encodeURIComponent(token);
+        await new Promise((resolve, reject) => {
+          next.onload = resolve;
+          next.onerror = reject;
+          next.src = "collage.png?v=" + encodeURIComponent(state.token);
+        });
+        swap(next);
+        token = state.token;
       }
     } catch (e) {}  // transient: retry next tick
     setTimeout(tick, DELAY);
