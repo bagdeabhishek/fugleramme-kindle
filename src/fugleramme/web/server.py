@@ -83,6 +83,7 @@ MAX_BODY = 1024 * 1024  # what BirdNET-Go's API takes; a settings form is bytes
 FILES = {
     "/": ("kiosk.html", HTML),
     "/index.html": ("kiosk.html", HTML),
+    "/tv/": ("kiosk.html", HTML),
     "/admin.css": ("admin.css", "text/css; charset=utf-8"),
     "/admin.js": ("admin.js", "text/javascript; charset=utf-8"),
 }
@@ -136,7 +137,7 @@ def make_handler(
     attached = panel.resolution if panel else None  # None: nothing for the kiosk to lock to
     # Held across requests: an outage must not blank every viewer at once. Tied
     # to the detector that drew it, since another station's birds are not ours.
-    last_page: bytes | None = None
+    last_pages: dict[str, bytes] = {}
     last_from = ""
     # The kiosk polls every few seconds, so one warning per failed request would
     # never stop. Say it once, and again on recovery.
@@ -311,16 +312,22 @@ def make_handler(
         def _query(self) -> dict[str, list[str]]:
             return parse_qs(urlparse(self.path).query, keep_blank_values=True)
 
-        def _context(self, settings: Settings) -> modes.Context:
+        def _context(
+            self, settings: Settings, size: tuple[int, int] | None = None
+        ) -> modes.Context:
             return modes.context(
                 source,
                 images_dir,
                 picks,
                 settings,
                 namer(settings.primary_language, settings.secondary_language, store.path.parent),
-                settings.web_size(attached),
-                panel=settings.web_lock and attached is not None,
+                size if size is not None else settings.web_size(attached),
+                panel=size is None and settings.web_lock and attached is not None,
             )
+
+        def _kiosk_context(self) -> modes.Context:
+            size = (1920, 1080) if urlparse(self.path).path.startswith("/tv/") else None
+            return self._context(store.get(), size)
 
         def _display_context(self) -> modes.Context | None:
             """The normal page at a display-owned size.
@@ -374,17 +381,21 @@ def make_handler(
             return merged(store.get(), **admin.form_changes(self._query()))
 
         def _page_png(self):
-            nonlocal last_page, last_from
+            nonlocal last_from
+            route = urlparse(self.path).path
             if source.base_url != last_from:
-                last_page, last_from = None, source.base_url
+                last_pages.clear()
+                last_from = source.base_url
             try:
-                last_page = modes.png_bytes(self._context(store.get()))
+                page = modes.png_bytes(self._kiosk_context())
+                last_pages[route] = page
             except Unavailable as exc:
-                if last_page is None:
+                if route not in last_pages:
                     raise
+                page = last_pages[route]
                 self.degraded = True
                 note(f"Detector unavailable, serving the last kiosk page ({exc})", True)
-            self._send_cached(last_page, "image/png")
+            self._send_cached(page, "image/png")
 
         def _preview_png(self):
             # The panel's page where there is one, else the kiosk's.
@@ -393,7 +404,7 @@ def make_handler(
 
         def _state(self):
             # Cheap enough to poll: one grouped query, no render.
-            token = modes.token(modes.state_key(self._context(store.get())))
+            token = modes.token(modes.state_key(self._kiosk_context()))
             self._send(200, json.dumps({"token": token}).encode(), JSON)
 
         def _kindle_version(self):
@@ -484,6 +495,8 @@ def make_handler(
 
         ROUTES: ClassVar[dict] = {
             "/collage.png": _page_png,
+            "/tv/collage.png": _page_png,
+            "/tv/state": _state,
             "/kindle/frame.png": _kindle_png,
             "/kindle/version": _kindle_version,
             "/display/frame.png": _display_png,
@@ -499,6 +512,9 @@ def make_handler(
 
         def do_GET(self):
             route = urlparse(self.path).path
+            if route == "/tv":
+                self._redirect("/tv/")
+                return
             if route == LOGIN:
                 if self._allowed():
                     self._redirect("/admin")  # signed in, or nothing to sign in to
